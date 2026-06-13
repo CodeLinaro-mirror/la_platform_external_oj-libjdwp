@@ -818,6 +818,23 @@ initialize(JNIEnv *env, jthread thread, EventIndex triggering_ei)
     arg.error = JDWP_ERROR(NONE);
     arg.startCount = 0;
 
+    /* ANDROID-CHANGED: Enable JDWP event handlers (including ThreadStart) BEFORE spawning
+     * transport threads. Otherwise, we miss the ThreadStart event for transport threads,
+     * leading to deadlocks during suspend/resume.
+     *
+     * 1. We maintain a set of runningThreads, updated via ThreadStart events.
+     * 2. In threadControl_suspendAll, threads not in runningThreads are tracked in otherThreads.
+     * 3. In threadControl_resumeAll, threads in otherThreads are cleaned up (removed from the
+     *    debugThreads list) because they are assumed to be temporary threads.
+     *
+     * If we miss ThreadStart for the transport thread, it gets tracked in otherThreads and is
+     * cleaned up during the first resumeAll. This incorrectly removes it from debugThreads.
+     * Consequently, the next suspendAll will treat the transport thread as a normal thread and
+     * suspend it, causing a deadlock since suspendAll must not suspend debugger threads.
+     *
+     * TODO(mythria): Check if this is still the case and upstream the fix. */
+    eventHandler_initialize(currentSessionID);
+
     transport_initialize();
     (void)bagEnumerateOver(transports, startTransport, &arg);
 
@@ -831,8 +848,6 @@ initialize(JNIEnv *env, jthread thread, EventIndex triggering_ei)
         initOnStartup) {
         EXIT_ERROR(map2jvmtiError(arg.error), "No transports initialized");
     }
-
-    eventHandler_initialize(currentSessionID);
 
     signalInitComplete();
 
